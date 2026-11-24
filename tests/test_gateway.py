@@ -152,7 +152,6 @@ def test_backend_failures(
 @pytest.mark.parametrize(
     "payload",
     [   
-        "",
         {},
         {"response": None}
     ]
@@ -174,3 +173,18 @@ def test_invalid_response(mock_ollama,payload):
     assert response.status_code == 502
     assert response.json() == {
         "detail": "Invalid inference backend response"}
+
+def test_invalid_json(mock_ollama):
+    def backend(req):
+        return httpx.Response(
+            200,
+            content=b"not json"
+        )
+    mock_ollama(backend)
+
+    response = request(
+            "POST", "/generate", json={"prompt": "Hello"}
+        )
+
+    assert response.status_code == 502
+    # assert res
