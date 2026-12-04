@@ -9,8 +9,9 @@ Build a production-oriented inference lab using Kubernetes, Ollama
 Prometheus, and Grafana. Prepare a separate path to AWS EKS GPU inference with
 vLLM.
 
-Work one stage at a time: explain the design, let the learner implement and test,
-review the evidence, then proceed. Update this file after verified progress or a
+Work one stage at a time: explain the design, implement required file changes
+directly (as requested on 4 December), verify them, and let the learner review
+and test each stage before proceeding. Update this file after verified progress or a
 change in scope. Mark tasks complete only when their acceptance criteria have
 been met; distinguish repository configuration from observed deployment state.
 
@@ -25,7 +26,11 @@ been met; distinguish repository configuration from observed deployment state.
 - Dependency input files and both generated Python 3.12 lock files now exist.
   Installation from the development lock passed `--require-hashes` in a clean
   Python 3.12 container, and `pip check` reported no broken requirements.
-  Production-image verification remains pending. The validation command emitted
+  The production Dockerfile now enforces `--require-hashes`; image
+  `ai-gateway:stage2` built successfully, runs as UID/GID 1000, and passed
+  `pip check`. Its live HTTP probe returned 200, and readiness returned 503 with
+  `Ollama unavailable`, as expected outside Kubernetes. The temporary probe
+  container was removed after verification. The earlier test command emitted
   a non-fatal pip cache warning; set `PIP_CACHE_DIR=/tmp/pip-cache` in future
   non-root verification containers to give pip a writable cache location.
 - Docker is reachable (verified 4 December). At the last Kubernetes check on
@@ -47,11 +52,12 @@ been met; distinguish repository configuration from observed deployment state.
 - [x] Add `.dockerignore` for Git data, virtualenvs, and Python caches.
 - [x] Receive successful container liveness check from the learner.
 - [x] Configure the container to run as a non-root user.
-- [ ] Record runtime verification that the container UID is non-zero.
+- [x] Record runtime verification that the container UID is non-zero: UID/GID
+  1000 in image `ai-gateway:stage2` on 4 December.
 
 Acceptance: image builds, starts as non-root, and `/health/live` returns HTTP 200.
 
-## Stage 2 — Gateway resilience and automated tests (in progress)
+## Stage 2 — Gateway resilience and automated tests (complete)
 
 - [x] Implement `/generate`, `/health/live`, and `/health/ready`.
 - [x] Configure backend URL and model through environment variables.
@@ -69,7 +75,7 @@ Acceptance: image builds, starts as non-root, and `/health/live` returns HTTP 20
 - [x] Verify the expanded suite: **23 passed** on 3 December.
 - [x] Generate pinned, hashed runtime and development dependency locks under
   Python 3.12; development resolution is constrained by the runtime lock.
-- [ ] Record the regeneration/installation workflow and enable explicit hash
+- [x] Record the regeneration/installation workflow and enable explicit hash
   checking in the production Dockerfile.
 - [x] Validate the gateway under the container's Python 3.12 runtime: hash-verified
   installation, clean dependency compatibility check, and 91 passing tests.
@@ -108,6 +114,39 @@ docker run --rm \
 
 Acceptance: offline tests verify API contracts and expected backend failure
 responses; the production image can be rebuilt reproducibly.
+
+Dependency workflow: edit the `.in` files, regenerate both `.txt` files under
+Python 3.12, review the changes, and rerun the clean-container checks above.
+Commit both inputs and generated locks. Keep development dependencies constrained
+to the runtime lock. Do not manually edit the generated lock files.
+
+```bash
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -e PIP_TOOLS_CACHE_DIR=/tmp/pip-tools-cache \
+  -v "$PWD:/workspace" \
+  -w /workspace \
+  python:3.12-slim sh -ec '
+    python -m venv /tmp/lockenv
+    /tmp/lockenv/bin/python -m pip install --no-cache-dir pip-tools==7.7.0
+    /tmp/lockenv/bin/pip-compile --generate-hashes \
+      --output-file=requirements.txt requirements.in
+    /tmp/lockenv/bin/pip-compile --generate-hashes \
+      --output-file=requirements-dev.txt requirements-dev.in
+  '
+```
+
+Production image verification:
+
+```bash
+docker build -t ai-gateway:stage2 .
+docker run --rm ai-gateway:stage2 id
+docker run --rm -e PIP_CACHE_DIR=/tmp/pip-cache \
+  ai-gateway:stage2 python -m pip check
+```
+
+Application dependencies are locked; `python:3.12-slim` remains a mutable base
+image tag, so this does not establish byte-for-byte image reproducibility.
 
 ## Stage 3 — Reproducible Kubernetes deployment
 
@@ -173,12 +212,9 @@ outside this preparation stage and requires a separate user instruction.
 
 ## Immediate next steps
 
-1. Clean Python 3.12 verification is complete. Learner enables hash checking in
-   the production Dockerfile, builds a distinct gateway image, verifies its
-   non-root UID and liveness, and records the dependency regeneration workflow. Future lock
-   regeneration must retain Docker environment argument
-   `-e PIP_TOOLS_CACHE_DIR=/tmp/pip-tools-cache` for a writable compiler cache.
-2. Learner checks Docker Desktop Kubernetes status and restarts Docker Desktop if
+1. Container and gateway stages are verified. Review the Dockerfile change and
+   image verification results, then recheck Kubernetes API connectivity.
+2. Check Docker Desktop Kubernetes status and restart Docker Desktop if
    needed, avoiding a Kubernetes reset. Then verify:
 
    ```bash
@@ -203,3 +239,4 @@ outside this preparation stage and requires a separate user instruction.
 | 4 December 2026 | Inspected generated Python 3.12 runtime/development lock files: exact versions and hashes are present. Next checkpoint: clean hash-verified installation, dependency compatibility check, and 23 tests under Python 3.12. |
 | 4 December 2026 | Expanded gateway suite to 91 cases; all pass on host Python 3.10 and in a clean Python 3.12 container. Development-lock installation passed hash checking and `pip check`. No application changes needed. Coverage and limits recorded; production-image verification is next. |
 | 4 December 2026 | Added explanatory comments to test helpers, fixtures, and each test group. Confirmed the parsed test code is unchanged; the existing 91-case verification still applies. |
+| 4 December 2026 | User requested direct implementation of required file changes. Updated Dockerfile to enforce hashes and documented the dependency workflow. Built `ai-gateway:stage2`; verified UID/GID 1000, clean `pip check`, liveness 200, and expected standalone readiness 503. Removed the temporary container. Kubernetes deployments were not changed. |
