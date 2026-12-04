@@ -17,9 +17,37 @@ spec:
     spec:
       containers:
         - name: ollama
-          image: ollama/ollama:latest
+          # Preserve the exact image already verified in the local cluster.
+          image: ollama/ollama@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+          imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 11434
+            - name: http
+              containerPort: 11434
+          # Allow up to five minutes for the API to start before other probes run.
+          startupProbe:
+            httpGet:
+              path: /api/version
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          # Check the server without loading a model or running inference.
+          livenessProbe:
+            httpGet:
+              path: /api/version
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Server readiness permits model provisioning through this Service.
+          # The gateway separately checks that its configured model is installed.
+          readinessProbe:
+            httpGet:
+              path: /api/tags
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
           resources:
             requests:
               cpu: "500m"

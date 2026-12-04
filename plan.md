@@ -33,12 +33,17 @@ been met; distinguish repository configuration from observed deployment state.
   container was removed after verification. The earlier test command emitted
   a non-fatal pip cache warning; set `PIP_CACHE_DIR=/tmp/pip-cache` in future
   non-root verification containers to give pip a writable cache location.
-- Docker is reachable (verified 4 December). At the last Kubernetes check on
-  25 November, context `docker-desktop` pointed to `https://127.0.0.1:51085`,
-  which refused connections. Kubernetes connectivity has not been rechecked today.
-- At the previous inspection, Docker node containers were running. The control-plane container had a configured
-  host-port binding but no active published API port was reported. The cause has
-  not been established; current workload and PVC health cannot be verified.
+- Docker and Kubernetes are reachable (verified 4 December). The configured
+  API endpoint `https://127.0.0.1:51085` works again and both nodes are Ready.
+  No cluster reset or API endpoint change was needed in this turn.
+- Applied the namespace manifest and digest-pinned Ollama deployment with HTTP
+  startup, liveness, and readiness probes. Rollout completed successfully: one
+  Ready Ollama replica with zero restarts and two Ready gateway replicas.
+- The 5 GiB PVC remains Bound to the same volume; `qwen2.5:0.5b` remained installed
+  after Ollama Pod replacement. A real request through the deployed gateway
+  returned HTTP 200 and `{"answer": "2"}`.
+- The live gateway still runs `ai-gateway:v1`, not the newly tested `stage2`
+  image. Deployment of the current gateway code remains pending.
 - Historical inspection on 17 November found two ready gateway replicas, one
   ready Ollama replica, a bound 5 GiB PVC, and the model installed. Prometheus and
   Grafana also existed. These observations are not evidence of current health or
@@ -153,21 +158,40 @@ image tag, so this does not establish byte-for-byte image reproducibility.
 - [x] Define one Ollama replica with a Recreate strategy, PVC, and internal Service.
 - [x] Define two gateway replicas using Ollama's internal Service.
 - [x] Define resource requests/limits and gateway liveness/readiness probes.
-- [ ] Restore Kubernetes API connectivity without resetting the cluster or
-  deleting persistent data.
-- [ ] Reinspect nodes, Deployments, Pods, Services, endpoints, PVC, and storage.
-- [ ] Add a namespace manifest for `ai-platform`.
-- [ ] Pin Ollama's image and give each gateway build a distinct deployable version.
+- [x] Verify Kubernetes API connectivity is restored without resetting the
+  cluster or deleting persistent data.
+- [x] Reinspect nodes, Deployments, Pods, Services, endpoints, PVC, and storage.
+- [x] Add and apply a namespace manifest for `ai-platform`.
+- [x] Pin Ollama to the currently running image digest (Ollama 0.40.21).
+- [ ] Deploy the distinct tested gateway version instead of the live `v1` image.
 - [ ] Document loading or publishing gateway images for the local cluster.
-- [ ] Add Ollama startup, liveness, and readiness probes.
+- [x] Add and deploy Ollama startup, liveness, and readiness probes; verify rollout.
 - [ ] Implement explicit, repeatable model provisioning and verify completion.
 - [ ] Build and deploy the latest tested gateway code.
-- [ ] Verify both gateway replicas become ready and a real generation succeeds.
-- [ ] Verify the model remains available after replacing the Ollama Pod.
+- [x] Verify both existing gateway replicas are ready and real generation succeeds.
+- [ ] Repeat readiness/inference verification after deploying the current gateway.
+- [x] Verify the model remains available after replacing the Ollama Pod.
 
 Acceptance: a documented deployment sequence produces working inference, two
 ready gateway replicas, and persistent model storage. One Ollama replica remains
 a backend availability limit; a PVC alone does not provide high availability.
+
+Ollama probe design: startup and liveness use `/api/version`; readiness uses
+`/api/tags`. Startup allows approximately five minutes (60 attempts at five-second
+intervals) before restart, and gates the other probes. Readiness tests server
+availability so provisioning can reach the Service even before the model is
+installed. The gateway's readiness separately checks for `qwen2.5:0.5b`; probes
+do not run generation or load the model. See
+[Kubernetes probe semantics](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+
+The deployment retains `Recreate` and the existing PVC. Its probe/image update
+briefly removed Ollama availability; both gateways correctly reported unready
+and then recovered. This is expected with a single inference backend.
+
+Validation performed: server-side dry run, review of `kubectl diff`, rollout
+completion, Ready Pod status, unchanged bound volume, `ollama list`, and real
+gateway inference. The image was already cached on the worker node; no new
+Ollama version or model was downloaded.
 
 ## Stage 4 — Network isolation and workload hardening
 
@@ -212,19 +236,12 @@ outside this preparation stage and requires a separate user instruction.
 
 ## Immediate next steps
 
-1. Container and gateway stages are verified. Review the Dockerfile change and
-   image verification results, then recheck Kubernetes API connectivity.
-2. Check Docker Desktop Kubernetes status and restart Docker Desktop if
-   needed, avoiding a Kubernetes reset. Then verify:
-
-   ```bash
-   kubectl --context docker-desktop --request-timeout=10s get nodes
-   kubectl --context docker-desktop --request-timeout=10s \
-     -n ai-platform get deployments,pods,services,pvc
-   ```
-
-3. Review results, update this checkpoint, and begin the remaining deployment
-   prerequisites and Ollama probes.
+1. Review the Ollama probe/image changes and successful rollout/persistence checks.
+2. Implement repeatable model provisioning without tying server readiness to
+   model presence; verify that an already installed model is handled safely.
+3. Document and use local-cluster image loading, update the gateway manifest to
+   the tested version, deploy, and rerun readiness and real inference checks.
+4. Update this checkpoint before proceeding to network isolation.
 
 ## Progress log
 
@@ -240,3 +257,4 @@ outside this preparation stage and requires a separate user instruction.
 | 4 December 2026 | Expanded gateway suite to 91 cases; all pass on host Python 3.10 and in a clean Python 3.12 container. Development-lock installation passed hash checking and `pip check`. No application changes needed. Coverage and limits recorded; production-image verification is next. |
 | 4 December 2026 | Added explanatory comments to test helpers, fixtures, and each test group. Confirmed the parsed test code is unchanged; the existing 91-case verification still applies. |
 | 4 December 2026 | User requested direct implementation of required file changes. Updated Dockerfile to enforce hashes and documented the dependency workflow. Built `ai-gateway:stage2`; verified UID/GID 1000, clean `pip check`, liveness 200, and expected standalone readiness 503. Removed the temporary container. Kubernetes deployments were not changed. |
+| 4 December 2026 | Kubernetes reachable again; both nodes Ready. Added/applied namespace manifest and Ollama HTTP probes, pinning the existing 0.40.21 image by digest. Server dry run and rollout passed. Model survived Pod replacement on the same bound PVC; both existing gateway replicas Ready and live inference returned 200/answer 2. Gateway still runs older `v1`; tested-image deployment and model provisioning remain pending. |
