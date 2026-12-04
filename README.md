@@ -118,3 +118,39 @@ Acceptance: image builds, `id` reports a non-zero UID, and liveness returns HTTP
 200 with `{"status":"alive"}`. Stop the test container with Ctrl+C. This standalone
 container does not have Kubernetes Service DNS access; readiness is expected to
 return 503 with its default Ollama URL. No Kubernetes apply is needed for stage 1.
+
+## Pinning down a given dependy versions
+Define the requirements in `requirements.in` and `requirements-dev.in` file
+
+requirements.in
+```bash
+fastapi==0.162.5
+uvicorn==0.54.0
+httpx==0.28.1
+```
+
+requirements-dev.in
+```bash
+-c requirements.txt
+-r requirements.in
+pytest==8.4.2
+```
+
+Run the command below to generate the `requirements.txt` and `requirements-dev.txt` files
+```bash
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -e PIP_TOOLS_CACHE_DIR=/tmp/pip-tools-cache \
+  -v "$PWD:/workspace" \
+  -w /workspace \
+  python:3.12-slim sh -ec '
+    python -m venv /tmp/lockenv
+    /tmp/lockenv/bin/python -m pip install --no-cache-dir pip-tools==7.7.0
+    /tmp/lockenv/bin/pip-compile \
+      --generate-hashes \
+      --output-file=requirements.txt requirements.in
+    /tmp/lockenv/bin/pip-compile \
+      --generate-hashes \
+      --output-file=requirements-dev.txt requirements-dev.in
+  '
+  ```

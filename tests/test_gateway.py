@@ -188,3 +188,34 @@ def test_invalid_json(mock_ollama):
 
     assert response.status_code == 502
     # assert res
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[]",
+        b"{}",
+        b'{"models": null}',
+        b'{"models": {}}',
+        b'{"models": [{}]}',
+        b'{"models": [{"name": null}]}',
+    ],
+)
+def test_readiness_rejects_malformed_backend_response(
+    mock_ollama, body
+):
+    def backend(req):
+        return httpx.Response(
+            200,
+            content=body,
+            headers={"Content-Type": "application/json"},
+        )
+
+    mock_ollama(backend)
+
+    response = request("GET", "/health/ready")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "Invalid inference backend response"
+    }
