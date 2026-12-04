@@ -16,16 +16,19 @@ been met; distinguish repository configuration from observed deployment state.
 
 ## Current checkpoint
 
-- Latest verified test run (3 December): **23 passed**, with no warnings reported.
+- Latest verified test runs (4 December): **91 passed** in the host Python 3.10
+  virtualenv and **91 passed** in a fresh Python 3.12 container.
 - Generation validates backend JSON and response structure; malformed-response
   tests cover invalid JSON, a missing response, and a null response.
 - Readiness validates model-list structure; all seven malformed-response cases
   are implemented and passing.
-- Dependency input files now exist. Lock generation failed because the non-root
-  compiler tried to create `/.cache`. Retry with
-  `PIP_TOOLS_CACHE_DIR=/tmp/pip-tools-cache` in the compiler container; lock
-  generation and clean Python 3.12 installation/tests remain unverified.
-- Docker is reachable (verified 3 December). At the last Kubernetes check on
+- Dependency input files and both generated Python 3.12 lock files now exist.
+  Installation from the development lock passed `--require-hashes` in a clean
+  Python 3.12 container, and `pip check` reported no broken requirements.
+  Production-image verification remains pending. The validation command emitted
+  a non-fatal pip cache warning; set `PIP_CACHE_DIR=/tmp/pip-cache` in future
+  non-root verification containers to give pip a writable cache location.
+- Docker is reachable (verified 4 December). At the last Kubernetes check on
   25 November, context `docker-desktop` pointed to `https://127.0.0.1:51085`,
   which refused connections. Kubernetes connectivity has not been rechecked today.
 - At the previous inspection, Docker node containers were running. The control-plane container had a configured
@@ -64,9 +67,44 @@ Acceptance: image builds, starts as non-root, and `/health/live` returns HTTP 20
   missing `models`, null `models`, object-valued `models`, model without `name`,
   and model with null `name`.
 - [x] Verify the expanded suite: **23 passed** on 3 December.
-- [ ] Pin runtime dependencies and record a reproducible installation workflow.
-- [ ] Validate the gateway under the container's Python 3.12 runtime; the host
-  virtualenv currently uses Python 3.10.
+- [x] Generate pinned, hashed runtime and development dependency locks under
+  Python 3.12; development resolution is constrained by the runtime lock.
+- [ ] Record the regeneration/installation workflow and enable explicit hash
+  checking in the production Dockerfile.
+- [x] Validate the gateway under the container's Python 3.12 runtime: hash-verified
+  installation, clean dependency compatibility check, and 91 passing tests.
+- [x] Expand meaningful edge-case coverage without changing application behaviour.
+
+Verified coverage: request length boundaries and Unicode preservation; missing
+and incorrectly typed prompts; malformed/empty request JSON; successful and
+empty-string generated text; invalid JSON, encoding, and backend schemas;
+exact-tag model selection and multiple/duplicate models; connection, protocol,
+read, and timeout variants; upstream redirects and 4xx/5xx status mapping;
+sanitized error bodies; no backend calls on rejected requests or liveness;
+client cleanup on normal/exceptional lifespan exit; concurrent response isolation.
+
+These tests use in-process ASGI and mocked backend transport. They do not prove
+actual timeout timing, connection-pool exhaustion, sustained-load behaviour,
+Kubernetes isolation, model persistence, or live inference. Whitespace-only
+prompts and extra request fields retain the current application policy.
+
+Repeat the Python 3.12 checks from the repository root:
+
+```bash
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -e PYTHONDONTWRITEBYTECODE=1 \
+  -e PIP_CACHE_DIR=/tmp/pip-cache \
+  -v "$PWD:/workspace:ro" \
+  -w /workspace \
+  python:3.12-slim sh -ec '
+    python -m venv /tmp/testenv
+    /tmp/testenv/bin/python -m pip install \
+      --no-cache-dir --require-hashes -r requirements-dev.txt
+    /tmp/testenv/bin/python -m pip check
+    /tmp/testenv/bin/python -m pytest -q -p no:cacheprovider
+  '
+```
 
 Acceptance: offline tests verify API contracts and expected backend failure
 responses; the production image can be rebuilt reproducibly.
@@ -135,14 +173,11 @@ outside this preparation stage and requires a separate user instruction.
 
 ## Immediate next steps
 
-1. Learner creates `requirements.in` and `requirements-dev.in`, generates pinned,
-   hashed requirements with pip-tools under Python 3.12, and verifies all 23 tests
-   in a clean Python 3.12 container. Keep the development lock constrained to the
-   runtime lock. Then enable hash checking in the Dockerfile and verify the build
-   and non-root UID before marking dependency and container checks complete.
-   The input files now exist; rerun compilation with Docker environment argument
-   `-e PIP_TOOLS_CACHE_DIR=/tmp/pip-tools-cache` so the non-root user has a
-   writable compiler cache.
+1. Clean Python 3.12 verification is complete. Learner enables hash checking in
+   the production Dockerfile, builds a distinct gateway image, verifies its
+   non-root UID and liveness, and records the dependency regeneration workflow. Future lock
+   regeneration must retain Docker environment argument
+   `-e PIP_TOOLS_CACHE_DIR=/tmp/pip-tools-cache` for a writable compiler cache.
 2. Learner checks Docker Desktop Kubernetes status and restarts Docker Desktop if
    needed, avoiding a Kubernetes reset. Then verify:
 
@@ -165,3 +200,6 @@ outside this preparation stage and requires a separate user instruction.
 | 25 November 2026 | Rechecked: 16 tests pass; seven malformed-readiness cases are still absent. Kubernetes API still refuses connections. Next exercise focuses on the offline readiness tests, which do not require cluster access. |
 | 3 December 2026 | Verified all 23 tests pass, including seven malformed-readiness cases. Docker reachable. Next exercise: dependency locks and clean Python 3.12 verification; Kubernetes status not rechecked today. |
 | 4 December 2026 | Learner reported compiler PermissionError at `/.cache`. Confirmed input files exist and a non-root Python 3.12 container can write under `/tmp`. Corrected compiler command to use an explicit writable cache; awaiting retry. |
+| 4 December 2026 | Inspected generated Python 3.12 runtime/development lock files: exact versions and hashes are present. Next checkpoint: clean hash-verified installation, dependency compatibility check, and 23 tests under Python 3.12. |
+| 4 December 2026 | Expanded gateway suite to 91 cases; all pass on host Python 3.10 and in a clean Python 3.12 container. Development-lock installation passed hash checking and `pip check`. No application changes needed. Coverage and limits recorded; production-image verification is next. |
+| 4 December 2026 | Added explanatory comments to test helpers, fixtures, and each test group. Confirmed the parsed test code is unchanged; the existing 91-case verification still applies. |
